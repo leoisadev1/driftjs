@@ -86,6 +86,23 @@ function extractTimestampFromFilename(filename: string): Date {
   return new Date();
 }
 
+function splitSqlStatements(content: string): string[] {
+  // Consume SQLite quotes and comments as whole tokens, leaving their text intact.
+  // A Drizzle breakpoint takes precedence over a regular line comment.
+  const tokens = /(;|--> statement-breakpoint)|--[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]/gi;
+  const statements: string[] = [];
+  let start = 0;
+  for (const match of content.matchAll(tokens)) {
+    if (!match[1]) continue;
+    const statement = content.slice(start, match.index).trim();
+    if (statement) statements.push(statement);
+    start = match.index + match[0].length;
+  }
+  const last = content.slice(start).trim();
+  if (last) statements.push(last);
+  return statements;
+}
+
 /**
  * Parse SQL content into structured operations
  * @param content SQL content to parse
@@ -95,12 +112,8 @@ export async function parseSqlOperations(content: string): Promise<SqlOperation[
   const operations: SqlOperation[] = [];
   const parser = new Parser();
   
-  // Split by statement breakpoints or semicolons
-  const statements = content
-    .split(/(--> statement-breakpoint|;)/i)
-    .map(stmt => stmt.trim())
-    .filter(stmt => stmt && !stmt.match(/^--> statement-breakpoint$/i) && stmt !== ';');
-  
+  const statements = splitSqlStatements(content);
+
   let lineNumber = 1;
   
   for (const statement of statements) {
