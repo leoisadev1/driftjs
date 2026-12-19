@@ -86,6 +86,34 @@ function extractTimestampFromFilename(filename: string): Date {
   return new Date();
 }
 
+function splitSqlStatements(content: string) {
+  // Consume SQLite quotes and comments as whole tokens, leaving their text intact.
+  // A Drizzle breakpoint takes precedence over a regular line comment.
+  const tokens = /(;|--> statement-breakpoint)|--[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]/gi;
+  const statements: { sql: string; line: number }[] = [];
+  let start = 0;
+  let line = 1;
+
+  function append(end: number) {
+    const raw = content.slice(start, end);
+    const sql = raw.trim();
+    const first = raw.search(/\S/);
+    if (first !== -1) {
+      const leadingLines = raw.slice(0, first).match(/\r\n?|\n/g)?.length ?? 0;
+      statements.push({ sql, line: line + leadingLines });
+    }
+    line += raw.match(/\r\n?|\n/g)?.length ?? 0;
+  }
+
+  for (const match of content.matchAll(tokens)) {
+    if (!match[1]) continue;
+    append(match.index);
+    start = match.index + match[0].length;
+  }
+  append(content.length);
+  return statements;
+}
+
 /**
  * Parse SQL content into structured operations
  * @param content SQL content to parse
@@ -95,17 +123,7 @@ export async function parseSqlOperations(content: string): Promise<SqlOperation[
   const operations: SqlOperation[] = [];
   const parser = new Parser();
   
-  // Split by statement breakpoints or semicolons
-  const statements = content
-    .split(/(--> statement-breakpoint|;)/i)
-    .map(stmt => stmt.trim())
-    .filter(stmt => stmt && !stmt.match(/^--> statement-breakpoint$/i) && stmt !== ';');
-  
-  let lineNumber = 1;
-  
-  for (const statement of statements) {
-    if (!statement.trim()) continue;
-    
+  for (const { sql: statement, line: lineNumber } of splitSqlStatements(content)) {
     try {
       // Try to parse the SQL statement
       const ast = parser.astify(statement, { database: 'sqlite' });
@@ -121,9 +139,6 @@ export async function parseSqlOperations(content: string): Promise<SqlOperation[
         line: lineNumber
       });
     }
-    
-    // Increment line number based on newlines in the statement
-    lineNumber += (statement.match(/\n/g) || []).length + 1;
   }
   
   return operations;
